@@ -1,0 +1,13 @@
+node_modules/
+.next/
+.data/
+lib/generated/
+next-env.d.ts
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+*.log
+
+# local tool files
+AGENTS.md

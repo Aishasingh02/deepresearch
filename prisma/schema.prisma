@@ -1,0 +1,210 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ResearchMode {
+  QUICK
+  STANDARD
+  DEEP
+}
+
+enum SessionStatus {
+  DRAFT
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+  INTERRUPTED
+}
+
+enum ResearchStage {
+  UNDERSTAND
+  PLAN
+  SEARCH
+  EXTRACT
+  EVALUATE
+  SYNTHESIZE
+  VALIDATE
+  PUBLISH
+}
+
+enum TaskStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  SKIPPED
+}
+
+model User {
+  id                  String            @id @default(cuid())
+  email               String            @unique
+  name                String?
+  passwordHash        String
+  /// Incremented on password change to revoke existing sessions.
+  sessionVersion      Int               @default(0)
+  defaultMode         ResearchMode      @default(QUICK)
+  defaultInstructions String            @default("")
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  sessions            ResearchSession[]
+}
+
+model ResearchSession {
+  id           String        @id @default(cuid())
+  userId       String
+  title        String
+  query        String
+  instructions String        @default("")
+  mode         ResearchMode
+  depth        Int?
+  /// Limits resolved from mode and depth when the session was created.
+  limits       Json
+  status       SessionStatus @default(DRAFT)
+  stage        ResearchStage?
+  iteration    Int           @default(0)
+  plan         Json?
+  coverage     Json?
+  stopReason   String?
+
+  inputTokens  Int @default(0)
+  outputTokens Int @default(0)
+  llmCalls     Int @default(0)
+  searchCalls  Int @default(0)
+  extractCalls Int @default(0)
+  cacheHits    Int @default(0)
+  activeMs     Int @default(0)
+
+  attempt         Int       @default(0)
+  errorMessage    String?
+  cancelRequested Boolean   @default(false)
+  heartbeatAt     DateTime?
+  eventSeq        Int       @default(0)
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user     User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tasks    ResearchTask[]
+  sources  ResearchSource[]
+  findings ResearchFinding[]
+  report   ResearchReport?
+  events   ResearchEvent[]
+
+  @@index([userId, createdAt])
+  @@index([status, heartbeatAt])
+}
+
+model ResearchTask {
+  id          String     @id @default(cuid())
+  sessionId   String
+  key         String
+  query       String
+  purpose     String
+  aspectId    String?
+  iteration   Int
+  status      TaskStatus @default(PENDING)
+  resultCount Int        @default(0)
+  error       String?
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime   @default(now())
+
+  session ResearchSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, key])
+}
+
+model ResearchSource {
+  id             String   @id @default(cuid())
+  sessionId      String
+  /// Short per-session number: source "S3" has ref 3.
+  ref            Int
+  url            String
+  urlHash        String
+  domain         String
+  title          String
+  publishedAt    String?
+  retrievedAt    DateTime @default(now())
+  excerpt        String
+  content        String
+  /// Relevance reported by the search provider, 0 to 1.
+  relevanceScore Float
+  /// Heuristic signal only, not a statement about truthfulness.
+  qualityScore   Float
+  qualitySignals Json
+  citationNumber Int?
+
+  session  ResearchSession   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  evidence FindingEvidence[]
+
+  @@unique([sessionId, urlHash])
+  @@unique([sessionId, ref])
+}
+
+model ResearchFinding {
+  id        String   @id @default(cuid())
+  sessionId String
+  key       String
+  aspectId  String?
+  /// The model's statement. The supporting retrieved text is in FindingEvidence.
+  claim     String
+  createdAt DateTime @default(now())
+
+  session  ResearchSession   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  evidence FindingEvidence[]
+
+  @@unique([sessionId, key])
+}
+
+model FindingEvidence {
+  findingId String
+  sourceId  String
+  /// Verified to appear in the source content.
+  quote     String
+
+  finding ResearchFinding @relation(fields: [findingId], references: [id], onDelete: Cascade)
+  source  ResearchSource  @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@id([findingId, sourceId])
+  @@index([sourceId])
+}
+
+model ResearchReport {
+  id         String   @id @default(cuid())
+  sessionId  String   @unique
+  markdown   String
+  validation Json
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  session ResearchSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
+
+model ResearchEvent {
+  id        String   @id @default(cuid())
+  sessionId String
+  seq       Int
+  type      String
+  payload   Json
+  createdAt DateTime @default(now())
+
+  session ResearchSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, seq])
+}
+
+model SearchCache {
+  key       String   @id
+  response  Json
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
